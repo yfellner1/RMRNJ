@@ -635,6 +635,14 @@ export async function setUserActive(id: number, active: boolean): Promise<void> 
   refresh();
 }
 
+/** Give or take away administrator rights. You cannot change your own. */
+export async function setUserAdmin(id: number, admin: boolean): Promise<void> {
+  const me = await requireAdmin();
+  if (id === me.id) return;
+  await q("update users set role = $2 where id = $1", [id, admin ? "admin" : "member"]);
+  refresh();
+}
+
 export async function changeMyPassword(_prev: State, fd: FormData): Promise<State> {
   const me = await requireUser();
   const current = String(fd.get("current") ?? "");

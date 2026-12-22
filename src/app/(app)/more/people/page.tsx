@@ -1,5 +1,5 @@
 import { requireAdmin, listUsers } from "@/lib/auth";
-import { addUser, resetPassword, setUserActive } from "@/lib/actions";
+import { addUser, resetPassword, setUserActive, setUserAdmin } from "@/lib/actions";
 import { ActionForm, SubmitButton } from "@/components/forms";
 import { Avatar, Icon, PageHeader } from "@/components/ui";
 
@@ -33,6 +33,14 @@ export default async function PeoplePage() {
                     <SubmitButton className="btn">Save</SubmitButton>
                   </div>
                 </ActionForm>
+                {u.id !== me.id && u.active && (
+                  <form action={setUserAdmin.bind(null, u.id, u.role !== "admin")}>
+                    <SubmitButton className="btn btn-sm" pendingText="Working…">
+                      {u.role === "admin" ? "Remove administrator rights" : "Make administrator"}
+                    </SubmitButton>
+                    <p className="mt-2 text-sm text-slate-500">Administrators can add people and reset passwords.</p>
+                  </form>
+                )}
                 {u.id !== me.id && (
                   <form action={setUserActive.bind(null, u.id, !u.active)}>
                     <SubmitButton className="btn btn-sm" pendingText="Working…">
