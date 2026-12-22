@@ -54,14 +54,8 @@ export function Nav({ unread, userName }: { unread: number; userName: string }) 
         aria-label="Main"
         className="fixed inset-y-0 left-0 z-30 hidden w-60 flex-col border-r border-slate-200 bg-white p-4 md:flex"
       >
-        <div className="mb-8 flex items-center gap-3 px-2 pt-2">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src="/icon-192.png" alt="" width={40} height={40} className="rounded-xl" />
-          <div className="leading-tight">
-            <div className="font-bold text-slate-900">Reliable Tasks</div>
-            <div className="text-xs text-slate-500">Management &amp; Rentals</div>
-          </div>
-        </div>
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src="/logo.png" alt="Reliable Management & Rentals" width={448} height={208} className="mx-auto mt-1 mb-6 h-auto w-48" />
         <ul className="space-y-1">
           {ITEMS.map((it) => {
             const on = isActive(path, it.href);

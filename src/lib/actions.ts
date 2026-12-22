@@ -12,7 +12,7 @@ import { STARTING_PROPERTIES } from "./seed";
 
 export type State = { error?: string; ok?: string } | null;
 
-const COLORS = ["#0f766e", "#7c3aed", "#c2410c", "#1d4ed8", "#be185d", "#4d7c0f", "#b45309", "#0e7490"];
+const COLORS = ["#d61f4b", "#7c3aed", "#c2410c", "#1d4ed8", "#be185d", "#4d7c0f", "#b45309", "#0e7490"];
 const MAX_FILE = 4.4 * 1024 * 1024;
 const STATEMENTS_URL = "https://reliable-owner-statements.vercel.app/";
 
