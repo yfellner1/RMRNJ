@@ -18,6 +18,10 @@ export type TaskItemData = {
   comments: number;
   attachments: number;
   repeats: boolean;
+  category: string | null;
+  categoryColor: string | null;
+  checkDone: number;
+  checkTotal: number;
   doneNote?: string;
 };
 
@@ -36,14 +40,14 @@ export function TaskItem({ task, showAssignee }: { task: TaskItemData; showAssig
         onClick={toggle}
         aria-pressed={done}
         aria-label={done ? `Mark “${task.title}” as not done` : `Mark “${task.title}” as done`}
-        className="flex w-14 shrink-0 cursor-pointer items-start justify-center pt-4"
+        className="flex w-16 shrink-0 cursor-pointer items-start justify-center pt-3.5"
       >
         <span
-          className={`flex h-7 w-7 items-center justify-center rounded-full border-2 transition ${
+          className={`flex h-9 w-9 items-center justify-center rounded-full border-2 transition ${
             done ? "border-brand-700 bg-brand-700 text-white" : "border-slate-400 bg-white text-transparent hover:border-brand-700"
           }`}
         >
-          <Icon name="check" size={16} />
+          <Icon name="check" size={20} />
         </span>
       </button>
       <Link href={`/tasks/${task.id}`} className="flex min-w-0 flex-1 items-center gap-3 py-3.5 pr-3">
@@ -69,6 +73,12 @@ export function TaskItem({ task, showAssignee }: { task: TaskItemData; showAssig
                 <span className="truncate">{task.property}</span>
               </span>
             )}
+            {task.category && (
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-2.5 w-2.5 rounded-full" style={{ background: task.categoryColor ?? "#94a3b8" }} />
+                {task.category}
+              </span>
+            )}
             {showAssignee && (
               <span className="inline-flex items-center gap-1.5">
                 <Avatar name={task.assignee} color={task.assigneeColor} size={20} />
@@ -76,6 +86,11 @@ export function TaskItem({ task, showAssignee }: { task: TaskItemData; showAssig
               </span>
             )}
             {task.repeats && <Icon name="repeat" size={14} className="text-slate-400" />}
+            {task.checkTotal > 0 && (
+              <span className="inline-flex items-center gap-1 text-slate-500">
+                <Icon name="list" size={14} /> {task.checkDone}/{task.checkTotal}
+              </span>
+            )}
             {task.comments > 0 && (
               <span className="inline-flex items-center gap-1 text-slate-500">
                 <Icon name="chat" size={14} /> {task.comments}

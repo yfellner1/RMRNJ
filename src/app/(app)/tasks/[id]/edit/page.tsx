@@ -18,7 +18,7 @@ export default async function EditTaskPage({ params }: { params: Promise<{ id: s
         meId={me.id}
         task={{
           id: task.id, title: task.title, description: task.description, link_url: task.link_url,
-          assignee_id: task.assignee_id, property_id: task.property_id, due_date: task.due_date, urgent: task.urgent,
+          assignee_id: task.assignee_id, property_id: task.property_id, category_id: task.category_id, due_date: task.due_date, urgent: task.urgent,
         }}
       />
     </>

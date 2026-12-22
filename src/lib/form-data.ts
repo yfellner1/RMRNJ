@@ -1,13 +1,13 @@
 import "server-only";
 import { listUsers } from "./auth";
-import { listProperties } from "./data";
+import { listCategories, listProperties } from "./data";
 import { today, addDays, nextBusinessDay, weekday, diffDays } from "./dates";
 
 const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
 /** Everything the task form needs: people, properties and due-date shortcuts. */
 export async function taskFormData(keepPropertyId?: number | null) {
-  const [users, props] = await Promise.all([listUsers(), listProperties(true)]);
+  const [users, props, categories] = await Promise.all([listUsers(), listProperties(true), listCategories()]);
   const t = today();
   const next = nextBusinessDay(t);
   let week = addDays(t, 7);
@@ -18,6 +18,8 @@ export async function taskFormData(keepPropertyId?: number | null) {
     properties: props
       .filter((p) => !p.archived || p.id === keepPropertyId)
       .map((p) => ({ id: p.id, name: p.name, town: p.town })),
+    categories: categories.map((c) => ({ id: c.id, name: c.name })),
+    today: t,
     defaultDue: next,
     dueChoices: [
       { label: "Today", value: t },

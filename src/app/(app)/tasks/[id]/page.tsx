@@ -2,13 +2,13 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { requireUser, listUsers } from "@/lib/auth";
 import { q } from "@/lib/db";
-import { getTask, listAttachments, listComments, listReminders } from "@/lib/data";
-import { addReminder, deleteAttachment, deleteComment, deleteReminder, deleteTask } from "@/lib/actions";
+import { getTask, listActivity, listAttachments, listChecklist, listComments, listContacts, listReminders } from "@/lib/data";
+import { addChecklistItems, addReminder, deleteAttachment, deleteChecklistItem, deleteComment, deleteReminder, deleteTask } from "@/lib/actions";
 import { today, dueLabel, longDate, dateTimeLabel, timeAgo, addDays } from "@/lib/dates";
 import { handle, splitMentions } from "@/lib/mentions";
 import { fileSize } from "@/lib/files";
 import { ActionForm, ConfirmButton, SubmitButton } from "@/components/forms";
-import { CommentBox, CompleteButton, Uploader, UrgentToggle } from "@/components/task-detail";
+import { ChecklistRow, CommentBox, CompleteButton, Uploader, UrgentToggle } from "@/components/task-detail";
 import { Avatar, Icon, PageHeader } from "@/components/ui";
 
 export default async function TaskPage({ params }: { params: Promise<{ id: string }> }) {
@@ -16,8 +16,9 @@ export default async function TaskPage({ params }: { params: Promise<{ id: strin
   const id = Number((await params).id) || 0;
   const task = await getTask(id);
   if (!task) notFound();
-  const [attachments, comments, reminders, users] = await Promise.all([
+  const [attachments, comments, reminders, users, checklist, activity, contacts] = await Promise.all([
     listAttachments(id), listComments(id), listReminders(id), listUsers(true),
+    listChecklist(id), listActivity(id), task.property_id ? listContacts(task.property_id) : [],
     q("update notifications set read_at = now() where user_id = $1 and task_id = $2 and read_at is null", [me.id, id]),
   ]);
   const active = users.filter((u) => u.active);
@@ -82,16 +83,65 @@ export default async function TaskPage({ params }: { params: Promise<{ id: strin
           </Row>
           <Row label="Property">
             {task.property_id ? (
-              <Link href={`/?view=all&property=${task.property_id}`} className="font-semibold text-brand-800 underline underline-offset-2">
+              <Link href={`/properties/${task.property_id}`} className="font-semibold text-brand-800 underline underline-offset-2">
                 {task.property_name}
               </Link>
             ) : "None"}
           </Row>
+          {contacts.length > 0 && (
+            <Row label={contacts.length === 1 ? "Owner" : "Owners"}>
+              <ul className="space-y-2">
+                {contacts.map((c) => (
+                  <li key={c.id} className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                    <span>{c.name}</span>
+                    {c.phone && (
+                      <a href={`tel:${c.phone.replace(/[^\d+]/g, "")}`} className="btn btn-sm">
+                        <Icon name="phone" size={16} /> {c.phone}
+                      </a>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </Row>
+          )}
+          {task.category_name && (
+            <Row label="Category">
+              <span className="inline-flex items-center gap-2">
+                <span className="h-3 w-3 rounded-full" style={{ background: task.category_color ?? "#94a3b8" }} />
+                {task.category_name}
+              </span>
+            </Row>
+          )}
           {task.recurring_id && <Row label="Repeats">Every month</Row>}
           <Row label="Created">
             {task.creator_name ? `${task.creator_name}, ` : ""}{dateTimeLabel(task.created_at)}
           </Row>
         </dl>
+
+        <section>
+          <h3 className="section-title mb-3 px-1">
+            Checklist{checklist.length > 0 ? ` · ${checklist.filter((c) => c.done).length} of ${checklist.length} done` : ""}
+          </h3>
+          {checklist.length > 0 && (
+            <ul className="card mb-3 divide-y divide-slate-100">
+              {checklist.map((c) => (
+                <li key={c.id} className="flex items-center pr-2">
+                  <ChecklistRow id={c.id} text={c.text} done={c.done} />
+                  <form action={deleteChecklistItem.bind(null, c.id)}>
+                    <SubmitButton className="btn btn-sm border-0 px-2" pendingText="…">
+                      <Icon name="x" size={18} /><span className="sr-only">Remove step “{c.text}”</span>
+                    </SubmitButton>
+                  </form>
+                </li>
+              ))}
+            </ul>
+          )}
+          <ActionForm action={addChecklistItems.bind(null, id)} className="flex flex-wrap gap-2">
+            <label htmlFor="step" className="sr-only">Add a step</label>
+            <input id="step" name="text" className="input min-w-0 flex-1" placeholder="Add a step…" maxLength={300} required />
+            <SubmitButton className="btn" pendingText="Adding…">Add</SubmitButton>
+          </ActionForm>
+        </section>
 
         <section>
           <h3 className="section-title mb-3 px-1">Photos &amp; files</h3>
@@ -211,6 +261,24 @@ export default async function TaskPage({ params }: { params: Promise<{ id: strin
             handles={active.filter((u) => u.id !== me.id).map((u) => ({ name: u.name, handle: handle(u, active) }))}
           />
         </section>
+
+        {activity.length > 0 && (
+          <details className="card">
+            <summary className="flex min-h-12 cursor-pointer list-none items-center justify-center gap-2 px-5 font-semibold text-slate-800 [&::-webkit-details-marker]:hidden">
+              <Icon name="clock" /> History ({activity.length})
+            </summary>
+            <ul className="divide-y divide-slate-100 border-t border-slate-100">
+              {activity.map((a) => (
+                <li key={a.id} className="px-4 py-3">
+                  <span className="break-words text-slate-800">
+                    {a.user_name ? <strong>{a.user_name}</strong> : null} {a.text}
+                  </span>
+                  <span className="block text-sm text-slate-500">{dateTimeLabel(a.created_at)}</span>
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
 
         <div className="pt-2">
           <ConfirmButton action={deleteTask.bind(null, id)} message="Delete this task for everyone? This cannot be undone." className="btn btn-danger w-full">

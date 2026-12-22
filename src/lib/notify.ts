@@ -96,6 +96,7 @@ export async function generateRecurring(): Promise<number> {
     id: number; title: string; description: string; link_url: string | null;
     assignee_id: number | null; property_id: number | null; day_of_month: number;
     urgent: boolean; created_by: number | null; created_on: string;
+    category_id: number | null; checklist: string;
   }>(
     `select *, (created_at at time zone 'America/New_York')::date as created_on
        from recurring where active`,
@@ -113,14 +114,23 @@ export async function generateRecurring(): Promise<number> {
       const period = due.slice(0, 7);
       const rows = await q<{ id: number }>(
         `insert into tasks (title, description, link_url, assignee_id, created_by, property_id,
-                            due_date, urgent, recurring_id, period)
-         values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+                            due_date, urgent, recurring_id, period, category_id)
+         values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
          on conflict (recurring_id, period) do nothing returning id`,
         [r.title, r.description, r.link_url, r.assignee_id, r.created_by, r.property_id,
-         due, r.urgent, r.id, period],
+         due, r.urgent, r.id, period, r.category_id],
       );
       if (rows[0]) {
         made++;
+        const steps = r.checklist.split("\n").map((x) => x.trim()).filter(Boolean);
+        if (steps.length) {
+          await q(
+            `insert into checklist_items (task_id, text, position)
+             select $1, t.text, t.ord from unnest($2::text[]) with ordinality as t(text, ord)`,
+            [rows[0].id, steps],
+          );
+        }
+        await q("insert into activity (task_id, text) values ($1, 'Created automatically (monthly task)')", [rows[0].id]);
         await notify([r.assignee_id], {
           taskId: rows[0].id,
           kind: "assigned",

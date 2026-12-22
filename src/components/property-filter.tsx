@@ -2,31 +2,38 @@
 
 import { useRouter } from "next/navigation";
 
-export function PropertyFilter({
-  properties,
+/** A drop-down that filters the task list by changing one value in the page address. */
+export function FilterSelect({
+  param,
+  label,
+  allLabel,
+  options,
   value,
   params,
 }: {
-  properties: { id: number; name: string }[];
+  param: string;
+  label: string;
+  allLabel: string;
+  options: { id: number; name: string }[];
   value: string;
   params: Record<string, string>;
 }) {
   const router = useRouter();
   return (
     <select
-      aria-label="Show tasks for property"
+      aria-label={label}
       className="input"
       value={value}
       onChange={(e) => {
         const p = new URLSearchParams(params);
-        if (e.target.value) p.set("property", e.target.value);
-        else p.delete("property");
+        if (e.target.value) p.set(param, e.target.value);
+        else p.delete(param);
         router.push(`/?${p.toString()}`);
       }}
     >
-      <option value="">All properties</option>
-      {properties.map((p) => (
-        <option key={p.id} value={p.id}>{p.name}</option>
+      <option value="">{allLabel}</option>
+      {options.map((o) => (
+        <option key={o.id} value={o.id}>{o.name}</option>
       ))}
     </select>
   );

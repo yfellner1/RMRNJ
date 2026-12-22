@@ -1,5 +1,35 @@
 // Browser-side helpers for attachments.
-export const MAX_UPLOAD = 4.4 * 1024 * 1024;
+import { finishUpload, startUpload, uploadAttachment } from "./actions";
+
+const MAX_SERVER_UPLOAD = 4.4 * 1024 * 1024;
+
+/** Upload one file to a task. Returns an error message, or null when it worked. */
+export async function uploadFile(taskId: number, original: File): Promise<string | null> {
+  const failed = `“${original.name}” could not be uploaded. Please try again.`;
+  try {
+    const file = await prepareFile(original);
+    const start = await startUpload(taskId, file.size);
+    if ("error" in start) return `“${file.name}”: ${start.error}`;
+    if (start.mode === "direct") {
+      // Straight to file storage with a one-time link (same request shape as Supabase's own client).
+      const body = new FormData();
+      body.append("cacheControl", "3600");
+      body.append("", file);
+      const res = await fetch(start.url, { method: "PUT", body, headers: { "x-upsert": "false" } });
+      if (!res.ok) return failed;
+      const done = await finishUpload(taskId, {
+        path: start.path, filename: file.name, mime: file.type || "application/octet-stream",
+      });
+      return done?.error ?? null;
+    }
+    if (file.size > MAX_SERVER_UPLOAD) return `“${file.name}” is too big (limit 4 MB).`;
+    const fd = new FormData();
+    fd.set("file", file);
+    return (await uploadAttachment(taskId, fd))?.error ?? null;
+  } catch {
+    return failed;
+  }
+}
 
 /** Shrink large phone photos so they upload quickly and stay under the size limit. */
 export async function prepareFile(file: File): Promise<File> {

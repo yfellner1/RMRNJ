@@ -21,6 +21,7 @@ export default async function MorePage() {
 
         <nav className="card divide-y divide-slate-100" aria-label="Settings">
           <MenuLink href="/more/recurring" icon="repeat" label="Repeating tasks" hint="Tasks that come back every month" />
+          <MenuLink href="/more/categories" icon="tag" label="Categories" hint="Maintenance, Leasing, Accounting…" />
           {me.role === "admin" && <MenuLink href="/more/people" icon="people" label="People" hint="Add people and reset passwords" />}
         </nav>
 

@@ -6,7 +6,9 @@ import { revalidatePath } from "next/cache";
 import { q, q1 } from "./db";
 import { requireUser, requireAdmin, startSession, endSession, listUsers, userCount } from "./auth";
 import { notify, generateRecurring } from "./notify";
-import { addDays, isValidDate, zonedToUtc } from "./dates";
+import { addDays, longDate, isValidDate, zonedToUtc } from "./dates";
+import { getTask } from "./data";
+import { MAX_DIRECT_UPLOAD, createUploadUrl, pathBelongsToTask, removeStored, storageEnabled, storedSize } from "./storage";
 import { findMentions } from "./mentions";
 import { STARTING_PROPERTIES } from "./seed";
 
@@ -18,6 +20,20 @@ const STATEMENTS_URL = "https://reliable-owner-statements.vercel.app/";
 
 const str = (fd: FormData, k: string) => String(fd.get(k) ?? "").trim();
 const refresh = () => revalidatePath("/", "layout");
+const log = (taskId: number, userId: number | null, text: string) =>
+  q("insert into activity (task_id, user_id, text) values ($1,$2,$3)", [taskId, userId, text]);
+const lines = (v: FormDataEntryValue | null, max = 50) =>
+  String(v ?? "").split(/\r?\n/).map((x) => x.trim().slice(0, 300)).filter(Boolean).slice(0, max);
+
+async function addChecklist(taskId: number, items: string[]): Promise<void> {
+  if (!items.length) return;
+  await q(
+    `insert into checklist_items (task_id, text, position)
+     select $1, t.text, t.ord + coalesce((select max(position) from checklist_items where task_id = $1), 0)
+       from unnest($2::text[]) with ordinality as t(text, ord)`,
+    [taskId, items],
+  );
+}
 
 /* ───────────────────────── Sign in / setup ───────────────────────── */
 
@@ -141,8 +157,10 @@ async function parseTask(fd: FormData) {
   else if (prop) {
     propertyId = (await q1<{ id: number }>("select id from properties where id = $1", [Number(prop) || 0]))?.id ?? null;
   }
+  const category = (await q1<{ id: number }>("select id from categories where id = $1", [Number(fd.get("category_id")) || 0]))?.id ?? null;
   return {
     title,
+    category_id: category,
     description: str(fd, "description").slice(0, 10000),
     link_url: link || null,
     assignee_id: users.some((u) => u.id === assignee) ? assignee : null,
@@ -157,11 +175,13 @@ export async function createTask(fd: FormData): Promise<{ id?: number; error?: s
   const t = await parseTask(fd);
   if ("error" in t) return { error: t.error };
   const row = await q1<{ id: number }>(
-    `insert into tasks (title, description, link_url, assignee_id, created_by, property_id, due_date, urgent)
-     values ($1,$2,$3,$4,$5,$6,$7,$8) returning id`,
-    [t.title, t.description, t.link_url, t.assignee_id, me.id, t.property_id, t.due_date, t.urgent],
+    `insert into tasks (title, description, link_url, assignee_id, created_by, property_id, due_date, urgent, category_id)
+     values ($1,$2,$3,$4,$5,$6,$7,$8,$9) returning id`,
+    [t.title, t.description, t.link_url, t.assignee_id, me.id, t.property_id, t.due_date, t.urgent, t.category_id],
   );
   const id = row!.id;
+  await addChecklist(id, lines(fd.get("checklist")));
+  await log(id, me.id, "created this task");
 
   const reminder = str(fd, "reminder");
   if (t.due_date && (reminder === "morning" || reminder === "daybefore")) {
@@ -185,18 +205,30 @@ export async function createTask(fd: FormData): Promise<{ id?: number; error?: s
 
 export async function updateTask(id: number, fd: FormData): Promise<{ id?: number; error?: string }> {
   const me = await requireUser();
-  const before = await q1<{ assignee_id: number | null; urgent: boolean }>(
-    "select assignee_id, urgent from tasks where id = $1",
-    [id],
-  );
+  const before = await getTask(id);
   if (!before) return { error: "This task no longer exists." };
   const t = await parseTask(fd);
   if ("error" in t) return { error: t.error };
   await q(
     `update tasks set title=$2, description=$3, link_url=$4, assignee_id=$5, property_id=$6,
-            due_date=$7, urgent=$8, updated_at=now() where id=$1`,
-    [id, t.title, t.description, t.link_url, t.assignee_id, t.property_id, t.due_date, t.urgent],
+            due_date=$7, urgent=$8, category_id=$9, updated_at=now() where id=$1`,
+    [id, t.title, t.description, t.link_url, t.assignee_id, t.property_id, t.due_date, t.urgent, t.category_id],
   );
+  const after = (await getTask(id))!;
+  const changes: string[] = [];
+  if (after.title !== before.title) changes.push(`renamed the task to “${after.title}”`);
+  if (after.assignee_id !== before.assignee_id)
+    changes.push(after.assignee_name ? `assigned this to ${after.assignee_name}` : "removed the assignee");
+  if (after.due_date !== before.due_date)
+    changes.push(after.due_date ? `changed the due date to ${longDate(after.due_date)}` : "removed the due date");
+  if (after.property_id !== before.property_id)
+    changes.push(after.property_name ? `changed the property to ${after.property_name}` : "removed the property");
+  if (after.category_id !== before.category_id)
+    changes.push(after.category_name ? `changed the category to ${after.category_name}` : "removed the category");
+  if (after.urgent !== before.urgent) changes.push(after.urgent ? "marked this urgent" : "removed the urgent flag");
+  if (after.description !== before.description || after.link_url !== before.link_url) changes.push("updated the details");
+  for (const c of changes) await log(id, me.id, c);
+
   if (t.assignee_id !== before.assignee_id) {
     await notify([t.assignee_id], {
       actorId: me.id, taskId: id, kind: "assigned",
@@ -221,6 +253,7 @@ export async function setDone(id: number, done: boolean): Promise<void> {
       where id=$1 and done <> $2 returning title, assignee_id, created_by`,
     [id, done, me.id],
   );
+  if (t) await log(id, me.id, done ? "marked this done" : "reopened this task");
   if (t && done) {
     await notify([t.assignee_id, t.created_by], {
       actorId: me.id, taskId: id, kind: "completed",
@@ -236,6 +269,7 @@ export async function setUrgent(id: number, urgent: boolean): Promise<void> {
     "update tasks set urgent=$2, updated_at=now() where id=$1 and urgent <> $2 returning title, assignee_id",
     [id, urgent],
   );
+  if (t) await log(id, me.id, urgent ? "marked this urgent" : "removed the urgent flag");
   if (t && urgent) {
     await notify([t.assignee_id], {
       actorId: me.id, taskId: id, kind: "urgent",
@@ -247,6 +281,8 @@ export async function setUrgent(id: number, urgent: boolean): Promise<void> {
 
 export async function deleteTask(id: number): Promise<void> {
   await requireUser();
+  const files = await q<{ storage_path: string | null }>("select storage_path from attachments where task_id = $1", [id]);
+  await removeStored(files.map((f) => f.storage_path));
   await q("delete from tasks where id = $1", [id]);
   refresh();
   redirect("/");
@@ -264,6 +300,7 @@ export async function addComment(taskId: number, fd: FormData): Promise<State> {
   );
   if (!task) return { error: "This task no longer exists." };
   await q("insert into comments (task_id, user_id, body) values ($1,$2,$3)", [taskId, me.id, body]);
+  await log(taskId, me.id, "commented");
 
   const mentioned = findMentions(body, await listUsers());
   const earlier = await q<{ user_id: number }>(
@@ -303,13 +340,91 @@ export async function uploadAttachment(taskId: number, fd: FormData): Promise<St
     [taskId, me.id, file.name.slice(0, 200) || "file", file.type || "application/octet-stream",
      file.size, Buffer.from(await file.arrayBuffer())],
   );
+  await log(taskId, me.id, `added the file “${file.name.slice(0, 200)}”`);
+  refresh();
+  return { ok: "uploaded" };
+}
+
+/** Step 1 of a large upload: get a one-time link the browser sends the file to. */
+export async function startUpload(
+  taskId: number,
+  size: number,
+): Promise<{ mode: "direct"; url: string; path: string } | { mode: "server" } | { error: string }> {
+  await requireUser();
+  if (!storageEnabled()) return { mode: "server" };
+  if (size > MAX_DIRECT_UPLOAD) return { error: "That file is too big (the limit is 50 MB per file)." };
+  if (!(await q1("select 1 from tasks where id = $1", [taskId]))) return { error: "This task no longer exists." };
+  try {
+    return { mode: "direct", ...(await createUploadUrl(taskId)) };
+  } catch (e) {
+    console.error("createUploadUrl failed", e);
+    // Small files can still go through the server if file storage is unavailable.
+    return size <= MAX_FILE ? { mode: "server" } : { error: "File storage is not available right now. Please try again." };
+  }
+}
+
+/** Step 2 of a large upload: record the file once the browser has sent it. */
+export async function finishUpload(
+  taskId: number,
+  file: { path: string; filename: string; mime: string },
+): Promise<State> {
+  const me = await requireUser();
+  if (!pathBelongsToTask(String(file.path), taskId)) return { error: "That upload is not valid." };
+  const size = await storedSize(file.path);
+  if (size === null) return { error: "The file did not finish uploading. Please try again." };
+  if (!(await q1("select 1 from tasks where id = $1", [taskId]))) {
+    await removeStored([file.path]);
+    return { error: "This task no longer exists." };
+  }
+  if (await q1("select 1 from attachments where storage_path = $1", [file.path])) return { ok: "uploaded" };
+  const filename = String(file.filename || "file").slice(0, 200);
+  await q(
+    "insert into attachments (task_id, user_id, filename, mime, size, storage_path) values ($1,$2,$3,$4,$5,$6)",
+    [taskId, me.id, filename, String(file.mime || "application/octet-stream").slice(0, 100), size, file.path],
+  );
+  await log(taskId, me.id, `added the file “${filename}”`);
   refresh();
   return { ok: "uploaded" };
 }
 
 export async function deleteAttachment(id: number): Promise<void> {
+  const me = await requireUser();
+  const a = await q1<{ task_id: number; filename: string; storage_path: string | null }>(
+    "delete from attachments where id = $1 returning task_id, filename, storage_path",
+    [id],
+  );
+  if (a) {
+    await removeStored([a.storage_path]);
+    await log(a.task_id, me.id, `removed the file “${a.filename}”`);
+  }
+  refresh();
+}
+
+/* ───────────────────────── Checklist ───────────────────────── */
+
+export async function addChecklistItems(taskId: number, _prev: State, fd: FormData): Promise<State> {
   await requireUser();
-  await q("delete from attachments where id = $1", [id]);
+  const items = lines(fd.get("text"));
+  if (!items.length) return { error: "Please type a step first." };
+  if (!(await q1("select 1 from tasks where id = $1", [taskId]))) return { error: "This task no longer exists." };
+  await addChecklist(taskId, items);
+  refresh();
+  return { ok: "" };
+}
+
+export async function setChecklistDone(id: number, done: boolean): Promise<void> {
+  const me = await requireUser();
+  const it = await q1<{ task_id: number; text: string }>(
+    "update checklist_items set done = $2 where id = $1 and done <> $2 returning task_id, text",
+    [id, done],
+  );
+  if (it) await log(it.task_id, me.id, `${done ? "checked off" : "unchecked"} “${it.text}”`);
+  refresh();
+}
+
+export async function deleteChecklistItem(id: number): Promise<void> {
+  await requireUser();
+  await q("delete from checklist_items where id = $1", [id]);
   refresh();
 }
 
@@ -325,6 +440,7 @@ export async function addReminder(taskId: number, _prev: State, fd: FormData): P
   if (!users.some((u) => u.id === who)) return { error: "Please choose who to remind." };
   if (!(await q1("select 1 from tasks where id = $1", [taskId]))) return { error: "This task no longer exists." };
   await q("insert into reminders (task_id, user_id, remind_at) values ($1,$2,$3)", [taskId, who, at]);
+  await log(taskId, me.id, `set a reminder for ${users.find((u) => u.id === who)!.name}`);
   refresh();
   return { ok: "Reminder set." };
 }
@@ -364,6 +480,88 @@ export async function renameProperty(id: number, _prev: State, fd: FormData): Pr
 export async function setPropertyArchived(id: number, archived: boolean): Promise<void> {
   await requireUser();
   await q("update properties set archived = $2 where id = $1", [id, archived]);
+  refresh();
+}
+
+const cleanPhone = (v: string) => v.replace(/^(phone|mobile|cell|tel)\s*:\s*/i, "").trim().slice(0, 40);
+
+export async function addContact(propertyId: number, _prev: State, fd: FormData): Promise<State> {
+  await requireUser();
+  const name = str(fd, "name").slice(0, 120);
+  if (!name) return { error: "Please type the owner’s name." };
+  if (!(await q1("select 1 from properties where id = $1", [propertyId]))) return { error: "This property no longer exists." };
+  await q("insert into property_contacts (property_id, name, phone) values ($1,$2,$3)", [
+    propertyId, name, cleanPhone(str(fd, "phone")) || null,
+  ]);
+  refresh();
+  return { ok: "Added." };
+}
+
+export async function deleteContact(id: number): Promise<void> {
+  await requireUser();
+  await q("delete from property_contacts where id = $1", [id]);
+  refresh();
+}
+
+/**
+ * Paste-in import of owners. One property per line:
+ *   Property name | Owner name | Phone | Second owner | Phone
+ * Running it again replaces the owners of the properties listed.
+ */
+export async function importOwners(_prev: State, fd: FormData): Promise<State> {
+  await requireUser();
+  const rows = String(fd.get("rows") ?? "").split(/\r?\n/).map((l) => l.trim()).filter(Boolean).slice(0, 1000);
+  if (!rows.length) return { error: "Please paste the list first." };
+  let properties = 0, owners = 0;
+  for (const row of rows) {
+    const cells = row.split(/\s*[|\t]\s*/).map((c) => c.trim());
+    const propertyId = await findOrCreateProperty(cells[0] ?? "");
+    if (!propertyId) continue;
+    const contacts: [string, string | null][] = [];
+    for (let i = 1; i < cells.length; i += 2) {
+      if (cells[i]) contacts.push([cells[i].slice(0, 120), cleanPhone(cells[i + 1] ?? "") || null]);
+    }
+    if (!contacts.length) continue;
+    await q("delete from property_contacts where property_id = $1", [propertyId]);
+    for (const [name, phone] of contacts) {
+      await q("insert into property_contacts (property_id, name, phone) values ($1,$2,$3)", [propertyId, name, phone]);
+      owners++;
+    }
+    properties++;
+  }
+  if (!properties) return { error: "Nothing could be read. Use: Property | Owner name | Phone" };
+  refresh();
+  return { ok: `Saved ${owners} owner${owners === 1 ? "" : "s"} for ${properties} propert${properties === 1 ? "y" : "ies"}.` };
+}
+
+/* ───────────────────────── Categories ───────────────────────── */
+
+export async function addCategory(_prev: State, fd: FormData): Promise<State> {
+  await requireUser();
+  const name = str(fd, "name").replace(/\s+/g, " ").slice(0, 40);
+  if (!name) return { error: "Please type a category name." };
+  if (await q1("select 1 from categories where lower(name) = lower($1)", [name])) return { error: "That category already exists." };
+  const n = (await q1<{ n: number }>("select count(*) as n from categories"))!.n;
+  await q("insert into categories (name, color) values ($1,$2)", [name, COLORS[(n + 2) % COLORS.length]]);
+  refresh();
+  return { ok: `Added “${name}”.` };
+}
+
+export async function renameCategory(id: number, _prev: State, fd: FormData): Promise<State> {
+  await requireUser();
+  const name = str(fd, "name").replace(/\s+/g, " ").slice(0, 40);
+  if (!name) return { error: "Please type a name." };
+  if (await q1("select 1 from categories where lower(name) = lower($1) and id <> $2", [name, id])) {
+    return { error: "Another category already has that name." };
+  }
+  await q("update categories set name = $2 where id = $1", [id, name]);
+  refresh();
+  return { ok: "Saved." };
+}
+
+export async function deleteCategory(id: number): Promise<void> {
+  await requireUser();
+  await q("delete from categories where id = $1", [id]);
   refresh();
 }
 
@@ -459,17 +657,18 @@ export async function saveRecurring(id: number | null, _prev: State, fd: FormDat
   if ("error" in t) return { error: t.error };
   const day = Number(fd.get("day_of_month"));
   if (!Number.isInteger(day) || day < 1 || day > 31) return { error: "Please choose a day of the month (1–31)." };
+  const checklist = lines(fd.get("checklist")).join("\n");
   if (id) {
     await q(
       `update recurring set title=$2, description=$3, link_url=$4, assignee_id=$5, property_id=$6,
-              day_of_month=$7, urgent=$8 where id=$1`,
-      [id, t.title, t.description, t.link_url, t.assignee_id, t.property_id, day, t.urgent],
+              day_of_month=$7, urgent=$8, category_id=$9, checklist=$10 where id=$1`,
+      [id, t.title, t.description, t.link_url, t.assignee_id, t.property_id, day, t.urgent, t.category_id, checklist],
     );
   } else {
     await q(
-      `insert into recurring (title, description, link_url, assignee_id, property_id, day_of_month, urgent, created_by)
-       values ($1,$2,$3,$4,$5,$6,$7,$8)`,
-      [t.title, t.description, t.link_url, t.assignee_id, t.property_id, day, t.urgent, me.id],
+      `insert into recurring (title, description, link_url, assignee_id, property_id, day_of_month, urgent, created_by, category_id, checklist)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+      [t.title, t.description, t.link_url, t.assignee_id, t.property_id, day, t.urgent, me.id, t.category_id, checklist],
     );
   }
   await generateRecurring();

@@ -107,7 +107,72 @@ create table if not exists push_subs (
   auth text not null,
   created_at timestamptz not null default now()
 );
+create table if not exists meta (key text primary key, value text);
+create table if not exists categories (
+  id serial primary key,
+  name text not null,
+  color text not null default '#52525b',
+  created_at timestamptz not null default now()
+);
+create unique index if not exists categories_name_key on categories (lower(name));
+with first_time as (
+  insert into meta (key, value) values ('categories_seeded', '1') on conflict do nothing returning 1
+)
+insert into categories (name, color)
+select v.name, v.color from (values
+  ('Maintenance', '#c2410c'), ('Leasing', '#1d4ed8'), ('Accounting', '#4d7c0f'),
+  ('Owners', '#7c3aed'), ('Tenants', '#0e7490'), ('Office', '#52525b')
+) as v(name, color) where exists (select 1 from first_time)
+on conflict do nothing;
+alter table tasks add column if not exists category_id int references categories(id) on delete set null;
+alter table recurring add column if not exists category_id int references categories(id) on delete set null;
+alter table recurring add column if not exists checklist text not null default '';
+create table if not exists checklist_items (
+  id serial primary key,
+  task_id int not null references tasks(id) on delete cascade,
+  text text not null,
+  done boolean not null default false,
+  position int not null default 0,
+  created_at timestamptz not null default now()
+);
+create index if not exists checklist_task_idx on checklist_items (task_id);
+create table if not exists property_contacts (
+  id serial primary key,
+  property_id int not null references properties(id) on delete cascade,
+  name text not null,
+  phone text,
+  created_at timestamptz not null default now()
+);
+create index if not exists property_contacts_idx on property_contacts (property_id);
+create table if not exists activity (
+  id serial primary key,
+  task_id int not null references tasks(id) on delete cascade,
+  user_id int references users(id),
+  text text not null,
+  created_at timestamptz not null default now()
+);
+create index if not exists activity_task_idx on activity (task_id);
+-- Large files live in file storage; small/older ones may still be stored in "data".
+alter table attachments add column if not exists storage_path text;
+alter table attachments alter column data drop not null;
+-- The app reaches the database only from the server. Row level security with no
+-- policies blocks every other route in (for example Supabase's public data API).
+alter table users enable row level security;
+alter table properties enable row level security;
+alter table recurring enable row level security;
+alter table tasks enable row level security;
+alter table comments enable row level security;
+alter table attachments enable row level security;
+alter table reminders enable row level security;
+alter table notifications enable row level security;
+alter table push_subs enable row level security;
+alter table meta enable row level security;
+alter table categories enable row level security;
+alter table checklist_items enable row level security;
+alter table property_contacts enable row level security;
+alter table activity enable row level security;
 `;
+
 
 type G = { pool?: Pool; ready?: Promise<void> };
 const g = globalThis as unknown as { __rmr?: G };

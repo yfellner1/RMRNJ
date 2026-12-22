@@ -58,7 +58,7 @@ export function ActionForm({
           {state.error}
         </p>
       )}
-      {state?.ok && (
+      {state?.ok && state.ok !== "" && (
         <p role="status" className="mt-3 rounded-xl bg-brand-50 px-4 py-3 text-sm font-medium text-brand-800">
           {state.ok}
         </p>

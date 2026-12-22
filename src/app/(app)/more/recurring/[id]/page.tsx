@@ -16,7 +16,7 @@ export default async function RecurringEditPage({ params }: { params: Promise<{ 
   return (
     <>
       <PageHeader title={rule ? "Repeating task" : "New repeating task"} back="/more/recurring" />
-      <RecurringForm people={data.people} properties={data.properties} rule={rule} />
+      <RecurringForm people={data.people} properties={data.properties} categories={data.categories} rule={rule} />
       {rule && (
         <div className="mt-8 space-y-3 border-t border-slate-200 pt-6">
           <form action={setRecurringActive.bind(null, rule.id, !rule.active)}>

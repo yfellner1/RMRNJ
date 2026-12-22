@@ -1,48 +1,34 @@
 import Link from "next/link";
 import { requireUser } from "@/lib/auth";
-import { listTasks, listProperties, type TaskRow } from "@/lib/data";
-import { today, dueLabel, addDays, dateTimeLabel } from "@/lib/dates";
-import { TaskItem, type TaskItemData } from "@/components/task-item";
-import { PropertyFilter } from "@/components/property-filter";
+import { listTasks, listProperties, listCategories, type TaskRow } from "@/lib/data";
+import { toItem } from "@/lib/task-item-data";
+import { today, addDays } from "@/lib/dates";
+import { TaskItem } from "@/components/task-item";
+import { FilterSelect } from "@/components/property-filter";
 import { Icon } from "@/components/ui";
 
-type Search = { view?: string; property?: string; q?: string };
+type Search = { view?: string; property?: string; category?: string; q?: string };
 
 export default async function TasksPage({ searchParams }: { searchParams: Promise<Search> }) {
   const me = await requireUser();
   const sp = await searchParams;
   const view = sp.view === "all" || sp.view === "done" ? sp.view : "mine";
   const propertyId = Number(sp.property) || undefined;
+  const categoryId = Number(sp.category) || undefined;
   const search = (sp.q ?? "").trim() || undefined;
   const t = today();
 
-  const [tasks, properties] = await Promise.all([
+  const [tasks, properties, categories] = await Promise.all([
     listTasks({
       done: view === "done",
       assigneeId: view === "mine" ? me.id : undefined,
       propertyId,
+      categoryId,
       search,
     }),
     listProperties(true),
+    listCategories(),
   ]);
-
-  const toItem = (r: TaskRow): TaskItemData => ({
-    id: r.id,
-    title: r.title,
-    done: r.done,
-    urgent: r.urgent,
-    dueLabel: r.due_date ? dueLabel(r.due_date, t) : null,
-    overdue: !r.done && !!r.due_date && r.due_date < t,
-    property: r.property_name,
-    assignee: r.assignee_name,
-    assigneeColor: r.assignee_color,
-    comments: r.comment_count,
-    attachments: r.attachment_count,
-    repeats: !!r.recurring_id,
-    doneNote: r.done && r.completed_at
-      ? `Done ${dateTimeLabel(r.completed_at)}${r.completer_name ? ` by ${r.completer_name}` : ""}`
-      : undefined,
-  });
 
   const urgentFirst = (a: TaskRow, b: TaskRow) => Number(b.urgent) - Number(a.urgent);
   const tomorrow = addDays(t, 1);
@@ -59,9 +45,12 @@ export default async function TasksPage({ searchParams }: { searchParams: Promis
 
   const keep: Record<string, string> = { view };
   if (search) keep.q = search;
+  if (propertyId) keep.property = String(propertyId);
+  if (categoryId) keep.category = String(categoryId);
   const tabHref = (v: string) => {
     const p = new URLSearchParams({ view: v });
     if (propertyId) p.set("property", String(propertyId));
+    if (categoryId) p.set("category", String(categoryId));
     if (search) p.set("q", search);
     return `/?${p.toString()}`;
   };
@@ -70,7 +59,7 @@ export default async function TasksPage({ searchParams }: { searchParams: Promis
     { v: "all", label: "Everyone" },
     { v: "done", label: "Done" },
   ];
-  const filtered = !!propertyId || !!search;
+  const filtered = !!propertyId || !!categoryId || !!search;
   const urgentCount = view === "done" ? 0 : tasks.filter((r) => r.urgent).length;
 
   return (
@@ -109,17 +98,28 @@ export default async function TasksPage({ searchParams }: { searchParams: Promis
         ))}
       </div>
 
-      <div className="mb-6 grid gap-3 sm:grid-cols-2">
-        <PropertyFilter properties={properties} value={propertyId ? String(propertyId) : ""} params={keep} />
-        <form action="/" role="search">
-          <input type="hidden" name="view" value={view} />
-          {propertyId && <input type="hidden" name="property" value={propertyId} />}
-          <input
-            type="search" name="q" defaultValue={search ?? ""} placeholder="Search tasks"
-            aria-label="Search tasks" className="input" enterKeyHint="search"
-          />
-        </form>
+      <div className="mb-3 grid grid-cols-2 gap-3">
+        <FilterSelect
+          param="property" label="Show tasks for property" allLabel="All properties"
+          options={properties} value={propertyId ? String(propertyId) : ""} params={keep}
+        />
+        <FilterSelect
+          param="category" label="Show tasks in category" allLabel="All categories"
+          options={categories} value={categoryId ? String(categoryId) : ""} params={keep}
+        />
       </div>
+      <form action="/" role="search" className="mb-4">
+        <input type="hidden" name="view" value={view} />
+        {propertyId && <input type="hidden" name="property" value={propertyId} />}
+        {categoryId && <input type="hidden" name="category" value={categoryId} />}
+        <input
+          type="search" name="q" defaultValue={search ?? ""} placeholder="Search tasks"
+          aria-label="Search tasks" className="input" enterKeyHint="search"
+        />
+      </form>
+      {view !== "done" && tasks.length > 0 && (
+        <p className="mb-5 px-1 text-sm text-slate-500">Tap the circle next to a task to mark it done.</p>
+      )}
 
       {groups.length === 0 || tasks.length === 0 ? (
         <div className="card px-6 py-12 text-center">
@@ -127,7 +127,7 @@ export default async function TasksPage({ searchParams }: { searchParams: Promis
             {filtered ? "No tasks match." : view === "done" ? "Nothing completed yet." : "You’re all caught up."}
           </p>
           <p className="mt-1 text-slate-600">
-            {filtered ? "Try a different property or search." : "Tap “Add task” to create a new one."}
+            {filtered ? "Try a different property, category or search." : "Tap “Add task” to create a new one."}
           </p>
           {filtered && (
             <Link href={`/?view=${view}`} className="btn mt-5">Clear filters</Link>
@@ -142,7 +142,7 @@ export default async function TasksPage({ searchParams }: { searchParams: Promis
               </h2>
               <ul className="card divide-y divide-slate-100 overflow-hidden">
                 {g.rows.map((r) => (
-                  <TaskItem key={r.id} task={toItem(r)} showAssignee={view !== "mine"} />
+                  <TaskItem key={r.id} task={toItem(r, t)} showAssignee={view !== "mine"} />
                 ))}
               </ul>
             </section>

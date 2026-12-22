@@ -2,8 +2,8 @@
 
 import { useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { addComment, setDone, setUrgent, uploadAttachment } from "@/lib/actions";
-import { prepareFile, MAX_UPLOAD } from "@/lib/files";
+import { addComment, setChecklistDone, setDone, setUrgent } from "@/lib/actions";
+import { uploadFile } from "@/lib/files";
 import { Icon } from "./ui";
 
 export function CompleteButton({ id, done }: { id: number; done: boolean }) {
@@ -46,17 +46,10 @@ export function Uploader({ taskId }: { taskId: number }) {
     e.target.value = "";
     if (!files.length) return;
     const problems: string[] = [];
-    for (const [i, original] of files.entries()) {
+    for (const [i, file] of files.entries()) {
       setStatus(`Uploading ${i + 1} of ${files.length}…`);
-      const file = await prepareFile(original);
-      if (file.size > MAX_UPLOAD) {
-        problems.push(`“${file.name}” is too big (limit 4 MB).`);
-        continue;
-      }
-      const fd = new FormData();
-      fd.set("file", file);
-      const r = await uploadAttachment(taskId, fd).catch(() => ({ error: `“${file.name}” could not be uploaded.` }));
-      if (r?.error) problems.push(r.error);
+      const problem = await uploadFile(taskId, file);
+      if (problem) problems.push(problem);
     }
     setErrors(problems);
     setStatus(null);
@@ -119,5 +112,25 @@ export function CommentBox({ taskId, handles }: { taskId: number; handles: { nam
         {pending ? "Sending…" : "Send comment"}
       </button>
     </form>
+  );
+}
+
+export function ChecklistRow({ id, text, done }: { id: number; text: string; done: boolean }) {
+  const [checked, setChecked] = useState(done);
+  const [pending, start] = useTransition();
+  return (
+    <label className={`flex min-h-12 flex-1 cursor-pointer items-center gap-3 py-2 pl-4 ${pending ? "opacity-60" : ""}`}>
+      <input
+        type="checkbox"
+        checked={checked}
+        onChange={(e) => {
+          const next = e.target.checked;
+          setChecked(next);
+          start(() => setChecklistDone(id, next));
+        }}
+        className="h-6 w-6 shrink-0 accent-brand-700"
+      />
+      <span className={`min-w-0 flex-1 break-words ${checked ? "text-slate-400 line-through" : "text-slate-900"}`}>{text}</span>
+    </label>
   );
 }

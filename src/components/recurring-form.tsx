@@ -2,18 +2,21 @@
 
 import { saveRecurring } from "@/lib/actions";
 import { ActionForm, SubmitButton } from "./forms";
-import { TaskFields, type FormPerson, type FormProperty } from "./task-form";
+import { TaskFields, type FormCategory, type FormPerson, type FormProperty } from "./task-form";
 
 export function RecurringForm({
   people,
   properties,
+  categories,
   rule,
 }: {
   people: FormPerson[];
   properties: FormProperty[];
+  categories: FormCategory[];
   rule?: {
     id: number; title: string; description: string; link_url: string | null;
     assignee_id: number | null; property_id: number | null; day_of_month: number; urgent: boolean;
+    category_id: number | null; checklist: string;
   };
 }) {
   return (
@@ -21,10 +24,12 @@ export function RecurringForm({
       <TaskFields
         people={people}
         properties={properties}
+        categories={categories}
+        checklist={rule?.checklist ?? ""}
         autoFocus={!rule}
         initial={{
           title: rule?.title ?? "", description: rule?.description ?? "", link_url: rule?.link_url ?? "",
-          assignee_id: rule?.assignee_id ?? null, property_id: rule?.property_id ?? null, urgent: rule?.urgent ?? false,
+          assignee_id: rule?.assignee_id ?? null, property_id: rule?.property_id ?? null, category_id: rule?.category_id ?? null, urgent: rule?.urgent ?? false,
         }}
       />
       <div>
