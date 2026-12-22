@@ -60,7 +60,7 @@ export default async function TaskPage({ params }: { params: Promise<{ id: strin
               <Icon name="link" /> <span className="truncate">Open {linkHost || "link"}</span>
             </a>
           )}
-          <div className="mt-5 space-y-3">
+          <div className="mt-5 flex flex-wrap gap-3">
             <CompleteButton id={id} done={task.done} />
             {!task.done && <UrgentToggle id={id} urgent={task.urgent} />}
           </div>
