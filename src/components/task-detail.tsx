@@ -13,9 +13,9 @@ export function CompleteButton({ id, done }: { id: number; done: boolean }) {
       type="button"
       disabled={pending}
       onClick={() => start(() => setDone(id, !done))}
-      className={done ? "btn w-full" : "btn btn-primary h-14 w-full text-lg"}
+      className={done ? "btn w-full" : "btn w-full border-green-700 bg-green-700 text-white hover:bg-green-800"}
     >
-      {pending ? "Saving…" : done ? "Reopen this task" : (<><Icon name="check" size={22} /> Mark as done</>)}
+      {pending ? "Saving…" : done ? "Reopen this task" : (<><Icon name="check" size={20} /> Mark as done</>)}
     </button>
   );
 }

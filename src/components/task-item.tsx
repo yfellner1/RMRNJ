@@ -40,14 +40,14 @@ export function TaskItem({ task, showAssignee }: { task: TaskItemData; showAssig
         onClick={toggle}
         aria-pressed={done}
         aria-label={done ? `Mark “${task.title}” as not done` : `Mark “${task.title}” as done`}
-        className="flex w-16 shrink-0 cursor-pointer items-start justify-center pt-3.5"
+        className="flex w-16 shrink-0 cursor-pointer items-start justify-center pt-4"
       >
         <span
-          className={`flex h-9 w-9 items-center justify-center rounded-full border-2 transition ${
-            done ? "border-brand-700 bg-brand-700 text-white" : "border-slate-400 bg-white text-transparent hover:border-brand-700"
+          className={`flex h-8 w-8 items-center justify-center rounded-full border-2 transition ${
+            done ? "border-green-700 bg-green-700 text-white" : "border-green-600 bg-white text-transparent hover:bg-green-50"
           }`}
         >
-          <Icon name="check" size={20} />
+          <Icon name="check" size={18} />
         </span>
       </button>
       <Link href={`/tasks/${task.id}`} className="flex min-w-0 flex-1 items-center gap-3 py-3.5 pr-3">
