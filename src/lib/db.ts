@@ -121,12 +121,17 @@ export function dbUrl(): string {
 
 function pool(): Pool {
   if (!state.pool) {
-    const url = dbUrl();
-    const local = /@(localhost|127\.0\.0\.1)[:/]/.test(url);
+    // SSL is configured below, so drop ssl hints from the URL (they would override it).
+    const url = new URL(dbUrl());
+    const noSsl = url.searchParams.get("sslmode") === "disable";
+    for (const k of ["sslmode", "sslrootcert", "supa", "pgbouncer"]) url.searchParams.delete(k);
+    const local = url.hostname === "localhost" || url.hostname === "127.0.0.1";
+    // Supabase serves a certificate from its own authority, which Node does not know.
+    const selfSigned = /\.supabase\.(com|co)$/.test(url.hostname);
     state.pool = new Pool({
-      connectionString: url,
+      connectionString: url.toString(),
       max: 5,
-      ssl: local || /sslmode=disable/.test(url) ? undefined : { rejectUnauthorized: true },
+      ssl: local || noSsl ? undefined : { rejectUnauthorized: !selfSigned },
     });
   }
   return state.pool;
