@@ -15,10 +15,12 @@ export default async function TaskPage({ params }: { params: Promise<{ id: strin
   const me = await requireUser();
   const id = Number((await params).id) || 0;
   const task = await getTask(id);
-  if (!task) notFound();
+  const limited = me.role === "limited";
+  // People limited to their own tasks cannot open anyone else’s.
+  if (!task || (limited && task.assignee_id !== me.id)) notFound();
   const [attachments, comments, reminders, users, checklist, activity, contacts] = await Promise.all([
     listAttachments(id), listComments(id), listReminders(id), listUsers(true),
-    listChecklist(id), listActivity(id), task.property_id ? listContacts(task.property_id) : [],
+    listChecklist(id), listActivity(id), task.property_id && !limited ? listContacts(task.property_id) : [],
     q("update notifications set read_at = now() where user_id = $1 and task_id = $2 and read_at is null", [me.id, id]),
   ]);
   const active = users.filter((u) => u.active);
@@ -37,7 +39,7 @@ export default async function TaskPage({ params }: { params: Promise<{ id: strin
       <PageHeader
         title="Task"
         back="/"
-        action={<Link href={`/tasks/${id}/edit`} className="btn btn-sm">Edit</Link>}
+        action={limited ? undefined : <Link href={`/tasks/${id}/edit`} className="btn btn-sm">Edit</Link>}
       />
 
       <div className="space-y-8">
@@ -62,7 +64,7 @@ export default async function TaskPage({ params }: { params: Promise<{ id: strin
           )}
           <div className="mt-5 flex flex-wrap gap-3">
             <CompleteButton id={id} done={task.done} />
-            {!task.done && <UrgentToggle id={id} urgent={task.urgent} />}
+            {!task.done && !limited && <UrgentToggle id={id} urgent={task.urgent} />}
           </div>
         </section>
 
@@ -82,7 +84,7 @@ export default async function TaskPage({ params }: { params: Promise<{ id: strin
             ) : "No due date"}
           </Row>
           <Row label="Property">
-            {task.property_id ? (
+            {task.property_id && limited ? task.property_name : task.property_id ? (
               <Link href={`/properties/${task.property_id}`} className="font-semibold text-brand-800 underline underline-offset-2">
                 {task.property_name}
               </Link>
@@ -210,14 +212,14 @@ export default async function TaskPage({ params }: { params: Promise<{ id: strin
                 <label className="label" htmlFor="when">When?</label>
                 <input id="when" name="when" type="datetime-local" className="input" defaultValue={defaultWhen} required />
               </div>
-              <div>
+              {!limited && (<div>
                 <label className="label" htmlFor="remind_user">Remind who?</label>
                 <select id="remind_user" name="user_id" className="input" defaultValue={me.id}>
                   {active.map((u) => (
                     <option key={u.id} value={u.id}>{u.id === me.id ? `Me (${u.name})` : u.name}</option>
                   ))}
                 </select>
-              </div>
+              </div>)}
               <SubmitButton className="btn btn-primary w-full">Set reminder</SubmitButton>
             </ActionForm>
           </details>
@@ -280,11 +282,13 @@ export default async function TaskPage({ params }: { params: Promise<{ id: strin
           </details>
         )}
 
+        {!limited && (
         <div className="pt-2">
           <ConfirmButton action={deleteTask.bind(null, id)} message="Delete this task for everyone? This cannot be undone." className="btn btn-danger w-full">
             Delete task
           </ConfirmButton>
         </div>
+        )}
       </div>
     </>
   );

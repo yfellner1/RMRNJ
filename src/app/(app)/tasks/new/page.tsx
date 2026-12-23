@@ -1,10 +1,10 @@
-import { requireUser } from "@/lib/auth";
+import { requireStaff } from "@/lib/auth";
 import { taskFormData } from "@/lib/form-data";
 import { TaskForm } from "@/components/task-form";
 import { PageHeader } from "@/components/ui";
 
 export default async function NewTaskPage({ searchParams }: { searchParams: Promise<{ property?: string }> }) {
-  const me = await requireUser();
+  const me = await requireStaff();
   const sp = await searchParams;
   const data = await taskFormData();
   return (

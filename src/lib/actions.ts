@@ -4,7 +4,7 @@ import bcrypt from "bcryptjs";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { q, q1 } from "./db";
-import { requireUser, requireAdmin, startSession, endSession, listUsers, userCount } from "./auth";
+import { requireUser, requireAdmin, startSession, endSession, listUsers, userCount, requireStaff, type User } from "./auth";
 import { notify, generateRecurring } from "./notify";
 import { addDays, longDate, isValidDate, zonedToUtc } from "./dates";
 import { getTask } from "./data";
@@ -19,7 +19,17 @@ const MAX_FILE = 4.4 * 1024 * 1024;
 const STATEMENTS_URL = "https://reliable-owner-statements.vercel.app/";
 
 const str = (fd: FormData, k: string) => String(fd.get(k) ?? "").trim();
+const ROLES = ["member", "admin", "limited"];
 const refresh = () => revalidatePath("/", "layout");
+
+/** People limited to their own tasks may only touch tasks assigned to them. */
+async function mayTouch(me: User, taskId: number | null | undefined): Promise<boolean> {
+  if (me.role !== "limited") return true;
+  if (!taskId) return false;
+  return !!(await q1("select 1 from tasks where id = $1 and assignee_id = $2", [taskId, me.id]));
+}
+const taskOf = async (table: "comments" | "attachments" | "checklist_items" | "reminders", id: number) =>
+  (await q1<{ task_id: number }>(`select task_id from ${table} where id = $1`, [id]))?.task_id;
 const log = (taskId: number, userId: number | null, text: string) =>
   q("insert into activity (task_id, user_id, text) values ($1,$2,$3)", [taskId, userId, text]);
 const lines = (v: FormDataEntryValue | null, max = 50) =>
@@ -171,7 +181,7 @@ async function parseTask(fd: FormData) {
 }
 
 export async function createTask(fd: FormData): Promise<{ id?: number; error?: string }> {
-  const me = await requireUser();
+  const me = await requireStaff();
   const t = await parseTask(fd);
   if ("error" in t) return { error: t.error };
   const row = await q1<{ id: number }>(
@@ -204,7 +214,7 @@ export async function createTask(fd: FormData): Promise<{ id?: number; error?: s
 }
 
 export async function updateTask(id: number, fd: FormData): Promise<{ id?: number; error?: string }> {
-  const me = await requireUser();
+  const me = await requireStaff();
   const before = await getTask(id);
   if (!before) return { error: "This task no longer exists." };
   const t = await parseTask(fd);
@@ -247,6 +257,7 @@ export async function updateTask(id: number, fd: FormData): Promise<{ id?: numbe
 
 export async function setDone(id: number, done: boolean): Promise<void> {
   const me = await requireUser();
+  if (!(await mayTouch(me, id))) return;
   const t = await q1<{ title: string; assignee_id: number | null; created_by: number | null }>(
     `update tasks set done=$2, completed_at = case when $2 then now() end,
             completed_by = case when $2 then $3::int end, updated_at=now()
@@ -264,7 +275,7 @@ export async function setDone(id: number, done: boolean): Promise<void> {
 }
 
 export async function setUrgent(id: number, urgent: boolean): Promise<void> {
-  const me = await requireUser();
+  const me = await requireStaff();
   const t = await q1<{ title: string; assignee_id: number | null }>(
     "update tasks set urgent=$2, updated_at=now() where id=$1 and urgent <> $2 returning title, assignee_id",
     [id, urgent],
@@ -280,7 +291,7 @@ export async function setUrgent(id: number, urgent: boolean): Promise<void> {
 }
 
 export async function deleteTask(id: number): Promise<void> {
-  await requireUser();
+  await requireStaff();
   const files = await q<{ storage_path: string | null }>("select storage_path from attachments where task_id = $1", [id]);
   await removeStored(files.map((f) => f.storage_path));
   await q("delete from tasks where id = $1", [id]);
@@ -292,6 +303,7 @@ export async function deleteTask(id: number): Promise<void> {
 
 export async function addComment(taskId: number, fd: FormData): Promise<State> {
   const me = await requireUser();
+  if (!(await mayTouch(me, taskId))) return { error: "You can only work on tasks assigned to you." };
   const body = str(fd, "body").slice(0, 5000);
   if (!body) return { error: "Please type a comment first." };
   const task = await q1<{ title: string; assignee_id: number | null; created_by: number | null }>(
@@ -325,12 +337,14 @@ export async function addComment(taskId: number, fd: FormData): Promise<State> {
 
 export async function deleteComment(id: number): Promise<void> {
   const me = await requireUser();
+  if (!(await mayTouch(me, await taskOf("comments", id)))) return;
   await q("delete from comments where id = $1 and (user_id = $2 or $3)", [id, me.id, me.role === "admin"]);
   refresh();
 }
 
 export async function uploadAttachment(taskId: number, fd: FormData): Promise<State> {
   const me = await requireUser();
+  if (!(await mayTouch(me, taskId))) return { error: "You can only work on tasks assigned to you." };
   const file = fd.get("file");
   if (!(file instanceof File) || !file.size) return { error: "No file was chosen." };
   if (file.size > MAX_FILE) return { error: `“${file.name}” is too big (the limit is 4 MB per file).` };
@@ -350,7 +364,8 @@ export async function startUpload(
   taskId: number,
   size: number,
 ): Promise<{ mode: "direct"; url: string; path: string } | { mode: "server" } | { error: string }> {
-  await requireUser();
+  const me = await requireUser();
+  if (!(await mayTouch(me, taskId))) return { error: "You can only work on tasks assigned to you." };
   if (!storageEnabled()) return { mode: "server" };
   if (size > MAX_DIRECT_UPLOAD) return { error: "That file is too big (the limit is 50 MB per file)." };
   if (!(await q1("select 1 from tasks where id = $1", [taskId]))) return { error: "This task no longer exists." };
@@ -369,6 +384,7 @@ export async function finishUpload(
   file: { path: string; filename: string; mime: string },
 ): Promise<State> {
   const me = await requireUser();
+  if (!(await mayTouch(me, taskId))) return { error: "You can only work on tasks assigned to you." };
   if (!pathBelongsToTask(String(file.path), taskId)) return { error: "That upload is not valid." };
   const size = await storedSize(file.path);
   if (size === null) return { error: "The file did not finish uploading. Please try again." };
@@ -389,6 +405,7 @@ export async function finishUpload(
 
 export async function deleteAttachment(id: number): Promise<void> {
   const me = await requireUser();
+  if (!(await mayTouch(me, await taskOf("attachments", id)))) return;
   const a = await q1<{ task_id: number; filename: string; storage_path: string | null }>(
     "delete from attachments where id = $1 returning task_id, filename, storage_path",
     [id],
@@ -403,7 +420,8 @@ export async function deleteAttachment(id: number): Promise<void> {
 /* ───────────────────────── Checklist ───────────────────────── */
 
 export async function addChecklistItems(taskId: number, _prev: State, fd: FormData): Promise<State> {
-  await requireUser();
+  const me = await requireUser();
+  if (!(await mayTouch(me, taskId))) return { error: "You can only work on tasks assigned to you." };
   const items = lines(fd.get("text"));
   if (!items.length) return { error: "Please type a step first." };
   if (!(await q1("select 1 from tasks where id = $1", [taskId]))) return { error: "This task no longer exists." };
@@ -414,6 +432,7 @@ export async function addChecklistItems(taskId: number, _prev: State, fd: FormDa
 
 export async function setChecklistDone(id: number, done: boolean): Promise<void> {
   const me = await requireUser();
+  if (!(await mayTouch(me, await taskOf("checklist_items", id)))) return;
   const it = await q1<{ task_id: number; text: string }>(
     "update checklist_items set done = $2 where id = $1 and done <> $2 returning task_id, text",
     [id, done],
@@ -423,20 +442,22 @@ export async function setChecklistDone(id: number, done: boolean): Promise<void>
 }
 
 export async function deleteChecklistItem(id: number): Promise<void> {
-  await requireUser();
+  const me = await requireUser();
+  if (!(await mayTouch(me, await taskOf("checklist_items", id)))) return;
   await q("delete from checklist_items where id = $1", [id]);
   refresh();
 }
 
 export async function addReminder(taskId: number, _prev: State, fd: FormData): Promise<State> {
   const me = await requireUser();
+  if (!(await mayTouch(me, taskId))) return { error: "You can only work on tasks assigned to you." };
   const when = str(fd, "when"); // "YYYY-MM-DDTHH:mm" in office time
   const m = /^(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2})/.exec(when);
   if (!m || !isValidDate(m[1])) return { error: "Please pick a date and time." };
   const at = zonedToUtc(m[1], Number(m[2]), Number(m[3]));
   if (at.getTime() < Date.now() - 60_000) return { error: "That time has already passed." };
   const users = await listUsers();
-  const who = Number(fd.get("user_id")) || me.id;
+  const who = me.role === "limited" ? me.id : Number(fd.get("user_id")) || me.id;
   if (!users.some((u) => u.id === who)) return { error: "Please choose who to remind." };
   if (!(await q1("select 1 from tasks where id = $1", [taskId]))) return { error: "This task no longer exists." };
   await q("insert into reminders (task_id, user_id, remind_at) values ($1,$2,$3)", [taskId, who, at]);
@@ -446,7 +467,8 @@ export async function addReminder(taskId: number, _prev: State, fd: FormData): P
 }
 
 export async function deleteReminder(id: number): Promise<void> {
-  await requireUser();
+  const me = await requireUser();
+  if (!(await mayTouch(me, await taskOf("reminders", id)))) return;
   await q("delete from reminders where id = $1", [id]);
   refresh();
 }
@@ -454,7 +476,7 @@ export async function deleteReminder(id: number): Promise<void> {
 /* ───────────────────────── Properties ───────────────────────── */
 
 export async function addProperties(_prev: State, fd: FormData): Promise<State> {
-  await requireUser();
+  await requireStaff();
   const names = String(fd.get("names") ?? "")
     .split(/\r?\n/)
     .map((s) => s.trim())
@@ -467,7 +489,7 @@ export async function addProperties(_prev: State, fd: FormData): Promise<State> 
 }
 
 export async function renameProperty(id: number, _prev: State, fd: FormData): Promise<State> {
-  await requireUser();
+  await requireStaff();
   const name = str(fd, "name").replace(/\s+/g, " ").slice(0, 200);
   if (!name) return { error: "Please type a name." };
   const clash = await q1("select 1 from properties where lower(name) = lower($1) and id <> $2", [name, id]);
@@ -478,7 +500,7 @@ export async function renameProperty(id: number, _prev: State, fd: FormData): Pr
 }
 
 export async function setPropertyArchived(id: number, archived: boolean): Promise<void> {
-  await requireUser();
+  await requireStaff();
   await q("update properties set archived = $2 where id = $1", [id, archived]);
   refresh();
 }
@@ -486,7 +508,7 @@ export async function setPropertyArchived(id: number, archived: boolean): Promis
 const cleanPhone = (v: string) => v.replace(/^(phone|mobile|cell|tel)\s*:\s*/i, "").trim().slice(0, 40);
 
 export async function addContact(propertyId: number, _prev: State, fd: FormData): Promise<State> {
-  await requireUser();
+  await requireStaff();
   const name = str(fd, "name").slice(0, 120);
   if (!name) return { error: "Please type the owner’s name." };
   if (!(await q1("select 1 from properties where id = $1", [propertyId]))) return { error: "This property no longer exists." };
@@ -498,7 +520,7 @@ export async function addContact(propertyId: number, _prev: State, fd: FormData)
 }
 
 export async function deleteContact(id: number): Promise<void> {
-  await requireUser();
+  await requireStaff();
   await q("delete from property_contacts where id = $1", [id]);
   refresh();
 }
@@ -509,7 +531,7 @@ export async function deleteContact(id: number): Promise<void> {
  * Running it again replaces the owners of the properties listed.
  */
 export async function importOwners(_prev: State, fd: FormData): Promise<State> {
-  await requireUser();
+  await requireStaff();
   const rows = String(fd.get("rows") ?? "").split(/\r?\n/).map((l) => l.trim()).filter(Boolean).slice(0, 1000);
   if (!rows.length) return { error: "Please paste the list first." };
   let properties = 0, owners = 0;
@@ -537,7 +559,7 @@ export async function importOwners(_prev: State, fd: FormData): Promise<State> {
 /* ───────────────────────── Categories ───────────────────────── */
 
 export async function addCategory(_prev: State, fd: FormData): Promise<State> {
-  await requireUser();
+  await requireStaff();
   const name = str(fd, "name").replace(/\s+/g, " ").slice(0, 40);
   if (!name) return { error: "Please type a category name." };
   if (await q1("select 1 from categories where lower(name) = lower($1)", [name])) return { error: "That category already exists." };
@@ -548,7 +570,7 @@ export async function addCategory(_prev: State, fd: FormData): Promise<State> {
 }
 
 export async function renameCategory(id: number, _prev: State, fd: FormData): Promise<State> {
-  await requireUser();
+  await requireStaff();
   const name = str(fd, "name").replace(/\s+/g, " ").slice(0, 40);
   if (!name) return { error: "Please type a name." };
   if (await q1("select 1 from categories where lower(name) = lower($1) and id <> $2", [name, id])) {
@@ -560,7 +582,7 @@ export async function renameCategory(id: number, _prev: State, fd: FormData): Pr
 }
 
 export async function deleteCategory(id: number): Promise<void> {
-  await requireUser();
+  await requireStaff();
   await q("delete from categories where id = $1", [id]);
   refresh();
 }
@@ -607,9 +629,10 @@ export async function addUser(_prev: State, fd: FormData): Promise<State> {
   if (await q1("select 1 from users where username = $1", [username])) {
     return { error: "Someone already has that username." };
   }
+  const access = str(fd, "access");
   const n = await userCount();
   await q("insert into users (username, name, role, password_hash, color) values ($1,$2,$3,$4,$5)", [
-    username, name, fd.get("admin") === "on" ? "admin" : "member", await bcrypt.hash(password, 10),
+    username, name, ROLES.includes(access) ? access : "member", await bcrypt.hash(password, 10),
     COLORS[n % COLORS.length],
   ]);
   refresh();
@@ -635,12 +658,14 @@ export async function setUserActive(id: number, active: boolean): Promise<void> 
   refresh();
 }
 
-/** Give or take away administrator rights. You cannot change your own. */
-export async function setUserAdmin(id: number, admin: boolean): Promise<void> {
+/** Change what a person can see and do. You cannot change your own. */
+export async function setUserAccess(id: number, _prev: State, fd: FormData): Promise<State> {
   const me = await requireAdmin();
-  if (id === me.id) return;
-  await q("update users set role = $2 where id = $1", [id, admin ? "admin" : "member"]);
+  const access = str(fd, "access");
+  if (id === me.id || !ROLES.includes(access)) return { error: "That could not be changed." };
+  await q("update users set role = $2 where id = $1", [id, access]);
   refresh();
+  return { ok: "Saved." };
 }
 
 export async function changeMyPassword(_prev: State, fd: FormData): Promise<State> {
@@ -660,7 +685,7 @@ export async function changeMyPassword(_prev: State, fd: FormData): Promise<Stat
 /* ───────────────────────── Repeating tasks ───────────────────────── */
 
 export async function saveRecurring(id: number | null, _prev: State, fd: FormData): Promise<State> {
-  const me = await requireUser();
+  const me = await requireStaff();
   const t = await parseTask(fd);
   if ("error" in t) return { error: t.error };
   const day = Number(fd.get("day_of_month"));
@@ -685,14 +710,14 @@ export async function saveRecurring(id: number | null, _prev: State, fd: FormDat
 }
 
 export async function setRecurringActive(id: number, active: boolean): Promise<void> {
-  await requireUser();
+  await requireStaff();
   await q("update recurring set active = $2 where id = $1", [id, active]);
   if (active) await generateRecurring();
   refresh();
 }
 
 export async function deleteRecurring(id: number): Promise<void> {
-  await requireUser();
+  await requireStaff();
   await q("delete from recurring where id = $1", [id]);
   refresh();
   redirect("/more/recurring");

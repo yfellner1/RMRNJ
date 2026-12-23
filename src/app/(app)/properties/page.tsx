@@ -1,12 +1,12 @@
 import Link from "next/link";
-import { requireUser } from "@/lib/auth";
+import { requireStaff } from "@/lib/auth";
 import { listProperties } from "@/lib/data";
 import { addProperties, importOwners } from "@/lib/actions";
 import { ActionForm, SubmitButton } from "@/components/forms";
 import { Icon, PageHeader } from "@/components/ui";
 
 export default async function PropertiesPage() {
-  await requireUser();
+  await requireStaff();
   const all = await listProperties(true);
   const active = all.filter((p) => !p.archived);
   const archived = all.filter((p) => p.archived);

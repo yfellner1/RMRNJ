@@ -19,11 +19,11 @@ export default async function MorePage() {
           </div>
         </div>
 
-        <nav className="card divide-y divide-slate-100" aria-label="Settings">
+        {me.role !== "limited" && <nav className="card divide-y divide-slate-100" aria-label="Settings">
           <MenuLink href="/more/recurring" icon="repeat" label="Repeating tasks" hint="Tasks that come back every month" />
           <MenuLink href="/more/categories" icon="tag" label="Categories" hint="Maintenance, Leasing, Accounting…" />
           {me.role === "admin" && <MenuLink href="/more/people" icon="people" label="People" hint="Add people and reset passwords" />}
-        </nav>
+        </nav>}
 
         <section>
           <h2 className="section-title mb-3 px-1">Notifications on this device</h2>

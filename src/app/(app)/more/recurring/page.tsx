@@ -1,12 +1,12 @@
 import Link from "next/link";
-import { requireUser } from "@/lib/auth";
+import { requireStaff } from "@/lib/auth";
 import { listRecurring } from "@/lib/data";
 import { Icon, PageHeader } from "@/components/ui";
 
 const ordinal = (n: number) => n + (["th", "st", "nd", "rd"][n % 100 > 10 && n % 100 < 14 ? 0 : n % 10] ?? "th");
 
 export default async function RecurringPage() {
-  await requireUser();
+  await requireStaff();
   const rules = await listRecurring();
   return (
     <>

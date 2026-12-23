@@ -1,5 +1,5 @@
 import { notFound } from "next/navigation";
-import { requireUser } from "@/lib/auth";
+import { requireStaff } from "@/lib/auth";
 import { listRecurring } from "@/lib/data";
 import { taskFormData } from "@/lib/form-data";
 import { deleteRecurring, setRecurringActive } from "@/lib/actions";
@@ -8,7 +8,7 @@ import { RecurringForm } from "@/components/recurring-form";
 import { PageHeader } from "@/components/ui";
 
 export default async function RecurringEditPage({ params }: { params: Promise<{ id: string }> }) {
-  await requireUser();
+  await requireStaff();
   const { id } = await params;
   const rule = id === "new" ? undefined : (await listRecurring()).find((r) => r.id === Number(id));
   if (id !== "new" && !rule) notFound();

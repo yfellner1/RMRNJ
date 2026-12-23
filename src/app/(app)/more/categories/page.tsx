@@ -1,11 +1,11 @@
-import { requireUser } from "@/lib/auth";
+import { requireStaff } from "@/lib/auth";
 import { listCategories } from "@/lib/data";
 import { addCategory, deleteCategory, renameCategory } from "@/lib/actions";
 import { ActionForm, ConfirmButton, SubmitButton } from "@/components/forms";
 import { Icon, PageHeader } from "@/components/ui";
 
 export default async function CategoriesPage() {
-  await requireUser();
+  await requireStaff();
   const categories = await listCategories();
   return (
     <>

@@ -1,7 +1,13 @@
 import { requireAdmin, listUsers } from "@/lib/auth";
-import { addUser, resetPassword, setUserActive, setUserAdmin } from "@/lib/actions";
+import { addUser, resetPassword, setUserActive, setUserAccess } from "@/lib/actions";
 import { ActionForm, SubmitButton } from "@/components/forms";
 import { Avatar, Icon, PageHeader } from "@/components/ui";
+
+const ACCESS = [
+  { value: "member", label: "Everything" },
+  { value: "limited", label: "Only tasks assigned to them" },
+  { value: "admin", label: "Everything, and manage people (administrator)" },
+];
 
 export default async function PeoplePage() {
   const me = await requireAdmin();
@@ -20,7 +26,7 @@ export default async function PeoplePage() {
                     {u.name}{u.id === me.id ? " (you)" : ""}
                   </span>
                   <span className="block text-sm text-slate-500">
-                    {u.username}{u.role === "admin" ? " · administrator" : ""}{u.active ? "" : " · turned off"}
+                    {u.username}{u.role === "admin" ? " · administrator" : u.role === "limited" ? " · own tasks only" : ""}{u.active ? "" : " · turned off"}
                   </span>
                 </span>
                 <Icon name="chevron" size={18} className="shrink-0 text-slate-300" />
@@ -34,12 +40,15 @@ export default async function PeoplePage() {
                   </div>
                 </ActionForm>
                 {u.id !== me.id && u.active && (
-                  <form action={setUserAdmin.bind(null, u.id, u.role !== "admin")}>
-                    <SubmitButton className="btn btn-sm" pendingText="Working…">
-                      {u.role === "admin" ? "Remove administrator rights" : "Make administrator"}
-                    </SubmitButton>
-                    <p className="mt-2 text-sm text-slate-500">Administrators can add people and reset passwords.</p>
-                  </form>
+                  <ActionForm action={setUserAccess.bind(null, u.id)} resetOnOk={false}>
+                    <label className="label" htmlFor={`access-${u.id}`}>What {u.name} can see</label>
+                    <div className="flex gap-2">
+                      <select id={`access-${u.id}`} name="access" defaultValue={u.role} className="input">
+                        {ACCESS.map((a) => <option key={a.value} value={a.value}>{a.label}</option>)}
+                      </select>
+                      <SubmitButton className="btn">Save</SubmitButton>
+                    </div>
+                  </ActionForm>
                 )}
                 {u.id !== me.id && (
                   <form action={setUserActive.bind(null, u.id, !u.active)}>
@@ -68,10 +77,12 @@ export default async function PeoplePage() {
           <label className="label" htmlFor="password">Password</label>
           <input id="password" name="password" className="input" minLength={6} autoComplete="off" autoCapitalize="none" required />
         </div>
-        <label className="flex min-h-11 items-center gap-3">
-          <input type="checkbox" name="admin" className="h-5 w-5 accent-brand-700" />
-          <span>Administrator (can add people and reset passwords)</span>
-        </label>
+        <div>
+          <label className="label" htmlFor="access">What they can see</label>
+          <select id="access" name="access" defaultValue="member" className="input">
+            {ACCESS.map((a) => <option key={a.value} value={a.value}>{a.label}</option>)}
+          </select>
+        </div>
         <SubmitButton className="btn btn-primary w-full">Add person</SubmitButton>
       </ActionForm>
     </>

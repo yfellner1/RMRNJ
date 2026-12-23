@@ -14,7 +14,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const unread = await unreadCount(user.id);
   return (
     <div className="min-h-dvh md:pl-60">
-      <Nav unread={unread} userName={user.name} />
+      <Nav unread={unread} userName={user.name} limited={user.role === "limited"} />
       <main className="mx-auto max-w-2xl px-4 pt-6 pb-32 md:px-8 md:pt-10 md:pb-16">{children}</main>
     </div>
   );

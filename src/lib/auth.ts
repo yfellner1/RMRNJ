@@ -9,7 +9,8 @@ export type User = {
   id: number;
   username: string;
   name: string;
-  role: "admin" | "member";
+  // "limited" people (for example a maintenance worker) only ever see tasks assigned to them.
+  role: "admin" | "member" | "limited";
   color: string;
   active: boolean;
 };
@@ -62,6 +63,13 @@ export async function getUser(): Promise<User | null> {
 export async function requireUser(): Promise<User> {
   const user = await getUser();
   if (!user) redirect("/login");
+  return user;
+}
+
+/** Office staff only: turns away people who are limited to their own tasks. */
+export async function requireStaff(): Promise<User> {
+  const user = await requireUser();
+  if (user.role === "limited") redirect("/");
   return user;
 }
 

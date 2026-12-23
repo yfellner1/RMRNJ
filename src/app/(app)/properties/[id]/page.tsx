@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { requireUser } from "@/lib/auth";
+import { requireStaff } from "@/lib/auth";
 import { getProperty, listContacts, listPropertyAttachments, listTasks } from "@/lib/data";
 import { addContact, deleteContact, renameProperty, setPropertyArchived } from "@/lib/actions";
 import { today } from "@/lib/dates";
@@ -11,7 +11,7 @@ import { TaskItem } from "@/components/task-item";
 import { Icon, PageHeader } from "@/components/ui";
 
 export default async function PropertyPage({ params }: { params: Promise<{ id: string }> }) {
-  await requireUser();
+  await requireStaff();
   const id = Number((await params).id) || 0;
   const property = await getProperty(id);
   if (!property) notFound();

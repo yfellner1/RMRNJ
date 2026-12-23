@@ -12,7 +12,8 @@ type Search = { view?: string; property?: string; category?: string; q?: string 
 export default async function TasksPage({ searchParams }: { searchParams: Promise<Search> }) {
   const me = await requireUser();
   const sp = await searchParams;
-  const view = sp.view === "all" || sp.view === "done" ? sp.view : "mine";
+  const limited = me.role === "limited";
+  const view = sp.view === "done" || (sp.view === "all" && !limited) ? sp.view : "mine";
   const propertyId = Number(sp.property) || undefined;
   const categoryId = Number(sp.category) || undefined;
   const search = (sp.q ?? "").trim() || undefined;
@@ -21,9 +22,9 @@ export default async function TasksPage({ searchParams }: { searchParams: Promis
   const [tasks, properties, categories] = await Promise.all([
     listTasks({
       done: view === "done",
-      assigneeId: view === "mine" ? me.id : undefined,
-      propertyId,
-      categoryId,
+      assigneeId: view === "mine" || limited ? me.id : undefined,
+      propertyId: limited ? undefined : propertyId,
+      categoryId: limited ? undefined : categoryId,
       search,
     }),
     listProperties(true),
@@ -58,7 +59,7 @@ export default async function TasksPage({ searchParams }: { searchParams: Promis
     { v: "mine", label: "My tasks" },
     { v: "all", label: "Everyone" },
     { v: "done", label: "Done" },
-  ];
+  ].filter((x) => !limited || x.v !== "all");
   const filtered = !!propertyId || !!categoryId || !!search;
   const urgentCount = view === "done" ? 0 : tasks.filter((r) => r.urgent).length;
 
@@ -77,9 +78,9 @@ export default async function TasksPage({ searchParams }: { searchParams: Promis
                 : `${tasks.length} open task${tasks.length === 1 ? "" : "s"}${urgentCount ? ` · ${urgentCount} urgent` : ""}`}
           </p>
         </div>
-        <Link href="/tasks/new" className="btn btn-primary hidden md:inline-flex">
+        {!limited && <Link href="/tasks/new" className="btn btn-primary hidden md:inline-flex">
           <Icon name="plus" /> Add task
-        </Link>
+        </Link>}
       </header>
 
       <div role="tablist" aria-label="Which tasks to show" className="mb-4 grid grid-cols-3 rounded-xl bg-slate-200/70 p-1">
@@ -98,7 +99,7 @@ export default async function TasksPage({ searchParams }: { searchParams: Promis
         ))}
       </div>
 
-      <div className="mb-3 grid grid-cols-2 gap-3">
+      {!limited && <div className="mb-3 grid grid-cols-2 gap-3">
         <FilterSelect
           param="property" label="Show tasks for property" allLabel="All properties"
           options={properties} value={propertyId ? String(propertyId) : ""} params={keep}
@@ -107,7 +108,7 @@ export default async function TasksPage({ searchParams }: { searchParams: Promis
           param="category" label="Show tasks in category" allLabel="All categories"
           options={categories} value={categoryId ? String(categoryId) : ""} params={keep}
         />
-      </div>
+      </div>}
       <form action="/" role="search" className="mb-4">
         <input type="hidden" name="view" value={view} />
         {propertyId && <input type="hidden" name="property" value={propertyId} />}
@@ -127,7 +128,7 @@ export default async function TasksPage({ searchParams }: { searchParams: Promis
             {filtered ? "No tasks match." : view === "done" ? "Nothing completed yet." : "You’re all caught up."}
           </p>
           <p className="mt-1 text-slate-600">
-            {filtered ? "Try a different property, category or search." : "Tap “Add task” to create a new one."}
+            {filtered ? "Try a different property, category or search." : limited ? "New tasks given to you will show up here." : "Tap “Add task” to create a new one."}
           </p>
           {filtered && (
             <Link href={`/?view=${view}`} className="btn mt-5">Clear filters</Link>
@@ -151,13 +152,13 @@ export default async function TasksPage({ searchParams }: { searchParams: Promis
       )}
 
       {/* Phone: big add button above the bottom bar */}
-      <Link
+      {!limited && (<Link
         href={propertyId ? `/tasks/new?property=${propertyId}` : "/tasks/new"}
         className="btn btn-primary fixed right-4 z-20 h-14 rounded-full px-6 shadow-lg shadow-brand-900/25 md:hidden"
         style={{ bottom: "calc(env(safe-area-inset-bottom) + 5rem)" }}
       >
         <Icon name="plus" size={22} /> Add task
-      </Link>
+      </Link>)}
     </>
   );
 }

@@ -8,11 +8,13 @@ export const dynamic = "force-dynamic";
 const INLINE = /^(image\/(png|jpeg|gif|webp|heic|heif)|application\/pdf)$/;
 
 export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> }) {
-  if (!(await getUser())) return new Response("Please sign in", { status: 401 });
+  const me = await getUser();
+  if (!me) return new Response("Please sign in", { status: 401 });
   const { id } = await ctx.params;
   const a = await q1<{ filename: string; mime: string; data: Buffer | null; storage_path: string | null }>(
-    "select filename, mime, data, storage_path from attachments where id = $1",
-    [Number(id) || 0],
+    `select a.filename, a.mime, a.data, a.storage_path from attachments a join tasks t on t.id = a.task_id
+      where a.id = $1 and ($2 or t.assignee_id = $3)`,
+    [Number(id) || 0, me.role !== "limited", me.id],
   );
   if (!a) return new Response("Not found", { status: 404 });
   const inline = INLINE.test(a.mime);

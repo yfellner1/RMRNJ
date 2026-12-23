@@ -16,8 +16,10 @@ function isActive(path: string, href: string) {
   return path.startsWith(href);
 }
 
-export function Nav({ unread, userName }: { unread: number; userName: string }) {
+export function Nav({ unread, userName, limited }: { unread: number; userName: string; limited: boolean }) {
   const path = usePathname();
+  // People limited to their own tasks get no Properties tab and cannot add tasks.
+  const items = limited ? ITEMS.filter((it) => it.href !== "/properties") : ITEMS;
   return (
     <>
       {/* Phone: bar along the bottom */}
@@ -26,7 +28,7 @@ export function Nav({ unread, userName }: { unread: number; userName: string }) 
         className="safe-bottom fixed inset-x-0 bottom-0 z-30 border-t border-slate-200 bg-white md:hidden"
       >
         <ul className="mx-auto flex max-w-xl">
-          {ITEMS.map((it) => {
+          {items.map((it) => {
             const on = isActive(path, it.href);
             return (
               <li key={it.href} className="flex-1">
@@ -57,7 +59,7 @@ export function Nav({ unread, userName }: { unread: number; userName: string }) 
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img src="/logo.png" alt="Reliable Management & Rentals" width={448} height={208} className="mx-auto mt-1 mb-6 h-auto w-48" />
         <ul className="space-y-1">
-          {ITEMS.map((it) => {
+          {items.map((it) => {
             const on = isActive(path, it.href);
             return (
               <li key={it.href}>
@@ -76,9 +78,11 @@ export function Nav({ unread, userName }: { unread: number; userName: string }) 
             );
           })}
         </ul>
-        <Link href="/tasks/new" className="btn btn-primary mt-6">
-          <Icon name="plus" /> Add task
-        </Link>
+        {!limited && (
+          <Link href="/tasks/new" className="btn btn-primary mt-6">
+            <Icon name="plus" /> Add task
+          </Link>
+        )}
         <div className="mt-auto px-2 text-sm text-slate-500">Signed in as {userName}</div>
       </nav>
     </>
